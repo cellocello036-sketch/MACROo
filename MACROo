@@ -1,0 +1,303 @@
+local UIS = game:GetService("UserInputService")
+local VIM = game:GetService("VirtualInputManager")
+local LP = game.Players.LocalPlayer
+local PlayerGui = LP:WaitForChild("PlayerGui")
+local TweenService = game:GetService("TweenService")
+
+-- Hapus UI lama agar tidak menumpuk
+if PlayerGui:FindFirstChild("PandaPanda_LegacyReturn") then PlayerGui.PandaPanda_LegacyReturn:Destroy() end
+
+local sg = Instance.new("ScreenGui", PlayerGui)
+sg.Name = "PandaPanda_LegacyReturn"
+sg.ResetOnSpawn = false
+sg.IgnoreGuiInset = true -- Agar intro full screen, tapi tombol kita atur manual posisinya
+
+local isLocked = false
+local currentOpacity = 100 
+local settingsOpen = false
+local dragEnabled = true 
+
+-- ==========================================
+--              INTRO FUNCTION
+-- ==========================================
+local function PlayIntro()
+    -- Layar Hitam Penutup
+    local introFrame = Instance.new("Frame", sg)
+    introFrame.Name = "IntroFrame"
+    introFrame.Size = UDim2.new(1, 0, 1, 0)
+    introFrame.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
+    introFrame.ZIndex = 9999
+    introFrame.BorderSizePixel = 0
+    
+    -- Judul Utama
+    local title = Instance.new("TextLabel", introFrame)
+    title.Text = "Macro"
+    title.Font = Enum.Font.GothamBlack
+    title.TextSize = 40
+    title.TextColor3 = Color3.fromRGB(0, 255, 120)
+    title.Size = UDim2.new(1, 0, 0, 50)
+    title.Position = UDim2.new(0, 0, 0.45, 0)
+    title.BackgroundTransparency = 1
+    title.TextTransparency = 1
+    title.ZIndex = 10000
+    
+    -- Sub-judul (Credit)
+    local credit = Instance.new("TextLabel", introFrame)
+    credit.Text = "By Cello and Mayo"
+    credit.Font = Enum.Font.GothamMedium
+    credit.TextSize = 20
+    credit.TextColor3 = Color3.fromRGB(200, 200, 200)
+    credit.Size = UDim2.new(1, 0, 0, 30)
+    credit.Position = UDim2.new(0, 0, 0.52, 0)
+    credit.BackgroundTransparency = 1
+    credit.TextTransparency = 1
+    credit.ZIndex = 10000
+
+    -- Animasi Masuk
+    local tInfoIn = TweenInfo.new(1, Enum.EasingStyle.Quart, Enum.EasingDirection.Out)
+    TweenService:Create(title, tInfoIn, {TextTransparency = 0, Position = UDim2.new(0, 0, 0.42, 0)}):Play()
+    task.wait(0.5)
+    TweenService:Create(credit, tInfoIn, {TextTransparency = 0, Position = UDim2.new(0, 0, 0.48, 0)}):Play()
+    
+    task.wait(2.5)
+    
+    -- Animasi Keluar
+    local tInfoOut = TweenInfo.new(0.8, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+    TweenService:Create(title, tInfoOut, {TextTransparency = 1, Position = UDim2.new(0, 0, 0.38, 0)}):Play()
+    TweenService:Create(credit, tInfoOut, {TextTransparency = 1, Position = UDim2.new(0, 0, 0.52, 0)}):Play()
+    TweenService:Create(introFrame, tInfoOut, {BackgroundTransparency = 1}):Play()
+    
+    task.wait(0.8)
+    introFrame:Destroy()
+end
+
+-- ==========================================
+--              CORE SCRIPT
+-- ==========================================
+
+local function getTarget(frame)
+    local x, y = frame.AbsolutePosition.X + 25, frame.AbsolutePosition.Y + 25
+    local objs = PlayerGui:GetGuiObjectsAtPosition(x, y)
+    for _, obj in pairs(objs) do
+        if (obj:IsA("GuiButton") or obj:IsA("ImageButton")) and not obj:FindFirstAncestor("PandaPanda_LegacyReturn") then
+            return obj
+        end
+    end
+    return nil
+end
+
+local function makeDraggable(frame, checkDragEnabled)
+    local dragging, dragStart, startPos
+    frame.InputBegan:Connect(function(input)
+        local canDrag = checkDragEnabled and dragEnabled or not isLocked
+        if canDrag and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1) then
+            dragging = true
+            dragStart = input.Position
+            startPos = frame.Position
+        end
+    end)
+    UIS.InputChanged:Connect(function(input)
+        local canDrag = checkDragEnabled and dragEnabled or not isLocked
+        if dragging and canDrag and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
+            local delta = input.Position - dragStart
+            frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+    UIS.InputEnded:Connect(function() dragging = false end)
+end
+
+local uiElements = {}
+local function updateOpacity(value)
+    currentOpacity = math.clamp(value, 0, 100)
+    local transparency = 1 - (currentOpacity / 100)
+    for _, element in pairs(uiElements) do
+        if element:IsA("GuiObject") and element.Name ~= "SettingsPanel" and element.Name ~= "IntroFrame" then
+            local tweenInfo = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+            if element.BackgroundTransparency then
+                local originalTransparency = element:GetAttribute("OriginalTransparency") or 0
+                TweenService:Create(element, tweenInfo, {BackgroundTransparency = math.clamp(originalTransparency + transparency, 0, 1)}):Play()
+            end
+            if element:IsA("TextButton") or element:IsA("TextLabel") then
+                TweenService:Create(element, tweenInfo, {TextTransparency = transparency}):Play()
+            end
+        end
+    end
+end
+
+-- Point System
+local points = {}
+local function createPoint(id, color, pos)
+    local f = Instance.new("Frame", sg)
+    f.Name = "Point"..id
+    f.Size = UDim2.new(0, 50, 0, 50)
+    f.Position = pos
+    f.BackgroundColor3 = color
+    f.BackgroundTransparency = 0.4
+    f:SetAttribute("OriginalTransparency", 0.4)
+    Instance.new("UICorner", f).CornerRadius = UDim.new(1, 0)
+    local l = Instance.new("TextLabel", f)
+    l.Size = UDim2.new(1,0,1,0)
+    l.Text = tostring(id)
+    l.TextColor3 = Color3.new(1,1,1)
+    l.BackgroundTransparency = 1
+    l.Font = Enum.Font.SourceSansBold
+    l.TextSize = 25
+    makeDraggable(f, false)
+    table.insert(points, f)
+    table.insert(uiElements, f)
+    table.insert(uiElements, l)
+    
+    local transparency = 1 - (currentOpacity / 100)
+    f.BackgroundTransparency = math.clamp(0.4 + transparency, 0, 1)
+    l.TextTransparency = transparency
+    return f
+end
+
+createPoint(1, Color3.fromRGB(0, 160, 255), UDim2.new(0.5, -25, 0.7, 0))
+createPoint(2, Color3.fromRGB(255, 20, 147), UDim2.new(0.5, -25, 0.8, 0))
+createPoint(3, Color3.fromRGB(0, 255, 150), UDim2.new(0.5, -25, 0.9, 0))
+
+-- Main Button
+local play = Instance.new("TextButton", sg)
+play.Size = UDim2.new(0, 80, 0, 80); play.Position = UDim2.new(0.1, 0, 0.5, -40)
+play.BackgroundColor3 = Color3.fromRGB(0, 255, 120); play:SetAttribute("OriginalTransparency", 0)
+play.Text = "Macro"; play.TextColor3 = Color3.new(1,1,1); play.Font = Enum.Font.SourceSansBold; play.TextSize = 18
+Instance.new("UICorner", play).CornerRadius = UDim.new(1, 0)
+makeDraggable(play, false); table.insert(uiElements, play)
+
+-- UI Buttons (POSISI SUDAH DITURUNKAN)
+local function quickBtn(txt, y, color, cb, isDragToggle)
+    local b = Instance.new("TextButton", sg)
+    -- Saya geser y dari 10, 45, dst menjadi 70, 105, dst (+60 pixel)
+    b.Size = UDim2.new(0, 90, 0, 30); b.Position = UDim2.new(0, 10, 0, y)
+    b.Text = txt; b.BackgroundColor3 = color; b.TextColor3 = Color3.new(1,1,1)
+    b.Font = Enum.Font.SourceSansBold; b.TextSize = 14; b:SetAttribute("OriginalTransparency", 0)
+    Instance.new("UICorner", b)
+    if isDragToggle then table.insert(uiElements, b) else makeDraggable(b, true); table.insert(uiElements, b) end
+    b.MouseButton1Click:Connect(function() cb(b) end)
+    return b
+end
+
+-- Posisi Y baru: 70, 105, 140, 175 (Turun kebawah agar tidak kena Topbar)
+quickBtn("🖱️ DRAG ON", 70, Color3.fromRGB(0, 180, 100), function(b) 
+    dragEnabled = not dragEnabled 
+    b.Text = dragEnabled and "🖱️ DRAG ON" or "🚫 DRAG OFF"
+    b.BackgroundColor3 = dragEnabled and Color3.fromRGB(0, 180, 100) or Color3.fromRGB(180, 50, 50)
+end, true)
+
+quickBtn("🔓 UNLOCK", 105, Color3.fromRGB(50, 50, 50), function(b) 
+    isLocked = not isLocked
+    b.Text = isLocked and "🔒 LOCKED" or "🔓 UNLOCK"
+    b.BackgroundColor3 = isLocked and Color3.fromRGB(200, 50, 50) or Color3.fromRGB(50, 50, 50)
+end, false)
+
+quickBtn("👁️ SHOW", 140, Color3.fromRGB(50, 50, 50), function(b) 
+    local isVisible = not points[1].Visible
+    for _, p in pairs(points) do p.Visible = isVisible end
+    b.Text = isVisible and "👁️ SHOW" or "🙈 HIDE"
+end, false)
+
+quickBtn("⚙️ SETTINGS", 175, Color3.fromRGB(70, 70, 200), function() 
+    settingsOpen = not settingsOpen
+    sg.SettingsPanel.Visible = settingsOpen
+end, false)
+
+-- Settings Panel
+local settingsPanel = Instance.new("Frame", sg)
+settingsPanel.Name = "SettingsPanel"; settingsPanel.Size = UDim2.new(0, 250, 0, 210)
+settingsPanel.Position = UDim2.new(0.5, -125, 0.5, -105); settingsPanel.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+settingsPanel.Visible = false; settingsPanel.ZIndex = 10
+Instance.new("UICorner", settingsPanel).CornerRadius = UDim.new(0, 12)
+
+local header = Instance.new("Frame", settingsPanel)
+header.Size = UDim2.new(1,0,0,35); header.BackgroundColor3 = Color3.fromRGB(50,50,50); header.ZIndex = 10
+Instance.new("UICorner", header).CornerRadius = UDim.new(0,12)
+local stitle = Instance.new("TextLabel", header)
+stitle.Text = "⚙️ Settings"; stitle.Size = UDim2.new(1,-40,1,0); stitle.Position = UDim2.new(0,10,0,0)
+stitle.TextColor3 = Color3.new(1,1,1); stitle.BackgroundTransparency = 1; stitle.Font = Enum.Font.SourceSansBold; stitle.TextXAlignment = Enum.TextXAlignment.Left; stitle.TextSize = 18; stitle.ZIndex=10
+local close = Instance.new("TextButton", header)
+close.Size = UDim2.new(0,30,0,30); close.Position = UDim2.new(1,-35,0,2.5); close.Text = "✖"
+close.BackgroundColor3 = Color3.fromRGB(200,50,50); close.TextColor3 = Color3.new(1,1,1); close.ZIndex = 10
+Instance.new("UICorner", close).CornerRadius = UDim.new(0,6)
+close.MouseButton1Click:Connect(function() settingsOpen = false; settingsPanel.Visible = false end)
+
+-- Opacity Slider
+local opLabel = Instance.new("TextLabel", settingsPanel)
+opLabel.Text = "Opacity: 100%"; opLabel.Size = UDim2.new(1,-20,0,25); opLabel.Position = UDim2.new(0,10,0,50)
+opLabel.TextColor3 = Color3.new(1,1,1); opLabel.BackgroundTransparency = 1; opLabel.Font = Enum.Font.SourceSansBold; opLabel.TextSize=16; opLabel.TextXAlignment=Enum.TextXAlignment.Left; opLabel.ZIndex=10
+
+local sBg = Instance.new("Frame", settingsPanel)
+sBg.Size = UDim2.new(0.9,0,0,10); sBg.Position = UDim2.new(0.05,0,0,85); sBg.BackgroundColor3 = Color3.fromRGB(80,80,80); sBg.ZIndex=10
+Instance.new("UICorner", sBg)
+local sFill = Instance.new("Frame", sBg); sFill.Size = UDim2.new(1,0,1,0); sFill.BackgroundColor3 = Color3.fromRGB(0,200,255); sFill.ZIndex=10
+Instance.new("UICorner", sFill)
+local sKnob = Instance.new("Frame", settingsPanel); sKnob.Size = UDim2.new(0,22,0,22); sKnob.Position = UDim2.new(0.95,-11,0,79); sKnob.BackgroundColor3 = Color3.new(1,1,1); sKnob.ZIndex=11
+Instance.new("UICorner", sKnob)
+
+local draggingS = false
+sKnob.InputBegan:Connect(function(i) if i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch then draggingS=true end end)
+UIS.InputEnded:Connect(function(i) if i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch then draggingS=false end end)
+UIS.InputChanged:Connect(function(i)
+    if draggingS and (i.UserInputType==Enum.UserInputType.MouseMovement or i.UserInputType==Enum.UserInputType.Touch) then
+        local rel = math.clamp((UIS:GetMouseLocation().X - sBg.AbsolutePosition.X)/sBg.AbsoluteSize.X, 0, 1)
+        sKnob.Position = UDim2.new(rel, -11, 0, 79)
+        sFill.Size = UDim2.new(rel, 0, 1, 0)
+        local val = math.floor(rel*100)
+        opLabel.Text = "Opacity: "..val.."%"
+        updateOpacity(val)
+    end
+end)
+
+local rstBtn = Instance.new("TextButton", settingsPanel)
+rstBtn.Text = "Reset (100%)"; rstBtn.Size = UDim2.new(0.4,0,0,30); rstBtn.Position = UDim2.new(0.3,0,0,110)
+rstBtn.BackgroundColor3 = Color3.fromRGB(100,100,100); rstBtn.TextColor3=Color3.new(1,1,1); rstBtn.ZIndex=10
+Instance.new("UICorner", rstBtn).CornerRadius = UDim.new(0,6)
+rstBtn.MouseButton1Click:Connect(function() 
+    sKnob.Position = UDim2.new(1,-11,0,79); sFill.Size = UDim2.new(1,0,1,0); updateOpacity(100); opLabel.Text="Opacity: 100%" 
+end)
+
+-- ADD/REMOVE POINTS
+local addP = Instance.new("TextButton", settingsPanel)
+addP.Text = "[+] Add Point"; addP.Size = UDim2.new(0.4,0,0,35); addP.Position = UDim2.new(0.05,0,0,155)
+addP.BackgroundColor3 = Color3.fromRGB(0,180,80); addP.TextColor3=Color3.new(1,1,1); addP.Font=Enum.Font.SourceSansBold; addP.ZIndex=10
+Instance.new("UICorner", addP).CornerRadius = UDim.new(0,6)
+addP.MouseButton1Click:Connect(function()
+    local offset = math.random(-50,50)
+    local np = createPoint(#points+1, Color3.fromHSV(math.random(),0.8,1), UDim2.new(0.5,offset,0.5,offset))
+    if #points>1 then np.Visible = points[1].Visible end
+end)
+
+local remP = Instance.new("TextButton", settingsPanel)
+remP.Text = "[-] Remove"; remP.Size = UDim2.new(0.4,0,0,35); remP.Position = UDim2.new(0.55,0,0,155)
+remP.BackgroundColor3 = Color3.fromRGB(180,50,50); remP.TextColor3=Color3.new(1,1,1); remP.Font=Enum.Font.SourceSansBold; remP.ZIndex=10
+Instance.new("UICorner", remP).CornerRadius = UDim.new(0,6)
+remP.MouseButton1Click:Connect(function()
+    if #points>0 then
+        local lp = points[#points]
+        for i,v in pairs(uiElements) do if v==lp or v.Parent==lp then table.remove(uiElements, i) end end
+        lp:Destroy(); table.remove(points, #points)
+    end
+end)
+
+-- LOGIC PLAY
+play.MouseButton1Click:Connect(function()
+    task.spawn(function()
+        local endTime = tick() + 0.2
+        while tick() < endTime do
+            for i, p in pairs(points) do
+                local t = getTarget(p)
+                local x, y = p.AbsolutePosition.X + 25, p.AbsolutePosition.Y + 25 + 36
+                task.spawn(function()
+                    if t and firesignal then firesignal(t.MouseButton1Click) firesignal(t.TouchTap) end
+                    VIM:SendTouchEvent(i, Enum.UserInputState.Begin, x, y)
+                    task.wait()
+                    VIM:SendTouchEvent(i, Enum.UserInputState.End, x, y)
+                end)
+            end
+            task.wait(0.001)
+        end
+    end)
+end)
+
+-- JALANKAN INTRO
+PlayIntro()
