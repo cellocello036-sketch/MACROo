@@ -1,0 +1,666 @@
+-- ================================
+-- EVADE OVERHAUL MACRO - DYNAMIC POINTS
+-- No Cursor - Touch Only (0-8 Loops)
+-- Added: Point Manager (+/- Points)
+-- ================================
+
+local UIS = game:GetService("UserInputService")
+local VIM = game:GetService("VirtualInputManager")
+local RunService = game:GetService("RunService")
+local LP = game.Players.LocalPlayer
+local PlayerGui = LP:WaitForChild("PlayerGui")
+local TweenService = game:GetService("TweenService")
+
+-- ตรวจสอบว่าเป็น Mobile หรือไม่
+if not UIS.TouchEnabled then
+    warn("⚠️ SCRIPT INI HANYA BEKERJA DI PONSEL/MOBILE!")
+    return
+end
+
+-- ลบ UI เก่า
+if PlayerGui:FindFirstChild("EvadeOverhaul_Macro") then 
+    PlayerGui.EvadeOverhaul_Macro:Destroy() 
+end
+
+-- สร้าง ScreenGui
+local sg = Instance.new("ScreenGui", PlayerGui)
+sg.Name = "EvadeOverhaul_Macro"
+sg.ResetOnSpawn = false
+sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+-- ตัวแปรสถานะ
+local isLocked = false
+local currentOpacity = 100
+local settingsOpen = false
+local dragEnabled = true
+local loopCount = 1 -- จำนวนลูป (0-8)
+
+-- เก็บ UI Elements
+local uiElements = {}
+local points = {} -- Table menyimpan semua titik macro
+
+-- ===================================
+-- UTILITY FUNCTIONS
+-- ===================================
+
+-- ฟังก์ชันค้นหาปุ่มที่ตำแหน่งจุด
+local function getTargetButton(frame)
+    local centerX = frame.AbsolutePosition.X + (frame.AbsoluteSize.X / 2)
+    local centerY = frame.AbsolutePosition.Y + (frame.AbsoluteSize.Y / 2)
+    
+    -- ค้นหาในรัศมีที่กว้างขึ้น
+    for offsetX = -15, 15, 5 do
+        for offsetY = -15, 15, 5 do
+            local objs = PlayerGui:GetGuiObjectsAtPosition(centerX + offsetX, centerY + offsetY)
+            for _, obj in pairs(objs) do
+                if (obj:IsA("GuiButton") or obj:IsA("ImageButton") or obj:IsA("TextButton")) then
+                    -- ตรวจสอบว่าไม่ใช่ UI ของเราเอง
+                    local isOurUI = false
+                    local parent = obj
+                    while parent do
+                        if parent.Name == "EvadeOverhaul_Macro" then
+                            isOurUI = true
+                            break
+                        end
+                        parent = parent.Parent
+                    end
+                    
+                    if not isOurUI then
+                        return obj, centerX + offsetX, centerY + offsetY
+                    end
+                end
+            end
+        end
+    end
+    
+    return nil, centerX, centerY
+end
+
+-- ระบบลาก (Mobile Touch)
+local function makeDraggable(frame, useDragToggle)
+    local dragging = false
+    local dragStart = nil
+    local startPos = nil
+    
+    frame.InputBegan:Connect(function(input)
+        local canDrag = useDragToggle and dragEnabled or not isLocked
+        
+        if canDrag and input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = frame.Position
+            
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                end
+            end)
+        end
+    end)
+    
+    frame.InputChanged:Connect(function(input)
+        if dragging and input.UserInputType == Enum.UserInputType.Touch then
+            local delta = input.Position - dragStart
+            frame.Position = UDim2.new(
+                startPos.X.Scale, 
+                startPos.X.Offset + delta.X, 
+                startPos.Y.Scale, 
+                startPos.Y.Offset + delta.Y
+            )
+        end
+    end)
+end
+
+-- อัพเดท Opacity
+local function updateOpacity(value)
+    currentOpacity = math.clamp(value, 0, 100)
+    local transparency = 1 - (currentOpacity / 100)
+    
+    for _, element in pairs(uiElements) do
+        if element and element.Parent and element.Name ~= "SettingsPanel" then
+            local tweenInfo = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+            
+            if element:IsA("GuiObject") and element.BackgroundTransparency ~= nil then
+                local originalTrans = element:GetAttribute("OriginalTransparency") or 0
+                TweenService:Create(element, tweenInfo, {
+                    BackgroundTransparency = math.clamp(originalTrans + transparency, 0, 1)
+                }):Play()
+            end
+            
+            if element:IsA("TextButton") or element:IsA("TextLabel") then
+                TweenService:Create(element, tweenInfo, {
+                    TextTransparency = transparency
+                }):Play()
+            end
+        end
+    end
+end
+
+-- ===================================
+-- CREATE MACRO POINTS
+-- ===================================
+
+local function createMacroPoint(id, color, position)
+    local frame = Instance.new("Frame", sg)
+    frame.Name = "MacroPoint_" .. id
+    frame.Size = UDim2.new(0, 50, 0, 50)
+    frame.Position = position or UDim2.new(0.5, -25, 0.5, 0)
+    frame.BackgroundColor3 = color
+    frame.BackgroundTransparency = 0.3
+    frame.BorderSizePixel = 0
+    frame:SetAttribute("OriginalTransparency", 0.3)
+    
+    local corner = Instance.new("UICorner", frame)
+    corner.CornerRadius = UDim.new(1, 0)
+    
+    local label = Instance.new("TextLabel", frame)
+    label.Size = UDim2.new(1, 0, 1, 0)
+    label.Text = tostring(id)
+    label.TextColor3 = Color3.new(1, 1, 1)
+    label.BackgroundTransparency = 1
+    label.Font = Enum.Font.GothamBold
+    label.TextSize = 26
+    label.TextStrokeTransparency = 0.5
+    
+    makeDraggable(frame, false)
+    
+    table.insert(points, frame)
+    table.insert(uiElements, frame)
+    table.insert(uiElements, label)
+    
+    return frame
+end
+
+-- Helper Color Function
+local function getIdColor(id)
+    local colors = {
+        Color3.fromRGB(0, 170, 255),   -- Blue
+        Color3.fromRGB(255, 30, 150),  -- Pink
+        Color3.fromRGB(0, 255, 140),   -- Green
+        Color3.fromRGB(255, 170, 0),   -- Orange
+        Color3.fromRGB(170, 0, 255),   -- Purple
+        Color3.fromRGB(255, 255, 0),   -- Yellow
+        Color3.fromRGB(0, 255, 255),   -- Cyan
+        Color3.fromRGB(255, 50, 50)    -- Red
+    }
+    return colors[((id - 1) % #colors) + 1]
+end
+
+-- สร้าง 3 จุดเริ่มต้น
+createMacroPoint(1, getIdColor(1), UDim2.new(0.5, -25, 0.65, 0))
+createMacroPoint(2, getIdColor(2), UDim2.new(0.5, -25, 0.75, 0))
+createMacroPoint(3, getIdColor(3), UDim2.new(0.5, -25, 0.85, 0))
+
+-- ===================================
+-- CREATE MAIN MACRO BUTTON
+-- ===================================
+
+local macroBtn = Instance.new("TextButton", sg)
+macroBtn.Name = "MacroButton"
+macroBtn.Size = UDim2.new(0, 80, 0, 80)
+macroBtn.Position = UDim2.new(0.08, 0, 0.45, 0)
+macroBtn.BackgroundColor3 = Color3.fromRGB(0, 255, 130)
+macroBtn.BackgroundTransparency = 0
+macroBtn:SetAttribute("OriginalTransparency", 0)
+macroBtn.Text = "MACRO"
+macroBtn.TextColor3 = Color3.new(1, 1, 1)
+macroBtn.Font = Enum.Font.GothamBold
+macroBtn.TextSize = 16
+macroBtn.BorderSizePixel = 0
+
+local macroBtnCorner = Instance.new("UICorner", macroBtn)
+macroBtnCorner.CornerRadius = UDim.new(1, 0)
+
+makeDraggable(macroBtn, false)
+table.insert(uiElements, macroBtn)
+
+-- ===================================
+-- CONTROL BUTTONS
+-- ===================================
+
+-- Drag Toggle
+local dragToggle = Instance.new("TextButton", sg)
+dragToggle.Size = UDim2.new(0, 90, 0, 30)
+dragToggle.Position = UDim2.new(0, 10, 0, 10)
+dragToggle.Text = "🖱️ DRAG ON"
+dragToggle.BackgroundColor3 = Color3.fromRGB(0, 190, 110)
+dragToggle.BackgroundTransparency = 0
+dragToggle:SetAttribute("OriginalTransparency", 0)
+dragToggle.TextColor3 = Color3.new(1, 1, 1)
+dragToggle.Font = Enum.Font.GothamBold
+dragToggle.TextSize = 13
+dragToggle.BorderSizePixel = 0
+Instance.new("UICorner", dragToggle).CornerRadius = UDim.new(0, 6)
+table.insert(uiElements, dragToggle)
+
+-- Lock Button
+local lockBtn = Instance.new("TextButton", sg)
+lockBtn.Size = UDim2.new(0, 90, 0, 30)
+lockBtn.Position = UDim2.new(0, 10, 0, 45)
+lockBtn.Text = "🔓 UNLOCK"
+lockBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+lockBtn.BackgroundTransparency = 0
+lockBtn:SetAttribute("OriginalTransparency", 0)
+lockBtn.TextColor3 = Color3.new(1, 1, 1)
+lockBtn.Font = Enum.Font.GothamSemibold
+lockBtn.TextSize = 13
+lockBtn.BorderSizePixel = 0
+Instance.new("UICorner", lockBtn).CornerRadius = UDim.new(0, 6)
+makeDraggable(lockBtn, true)
+table.insert(uiElements, lockBtn)
+
+-- Hide Points
+local hideBtn = Instance.new("TextButton", sg)
+hideBtn.Size = UDim2.new(0, 90, 0, 30)
+hideBtn.Position = UDim2.new(0, 10, 0, 80)
+hideBtn.Text = "👁️ SHOW"
+hideBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+hideBtn.BackgroundTransparency = 0
+hideBtn:SetAttribute("OriginalTransparency", 0)
+hideBtn.TextColor3 = Color3.new(1, 1, 1)
+hideBtn.Font = Enum.Font.GothamSemibold
+hideBtn.TextSize = 13
+hideBtn.BorderSizePixel = 0
+Instance.new("UICorner", hideBtn).CornerRadius = UDim.new(0, 6)
+makeDraggable(hideBtn, true)
+table.insert(uiElements, hideBtn)
+
+-- Settings Button
+local settingsBtn = Instance.new("TextButton", sg)
+settingsBtn.Size = UDim2.new(0, 90, 0, 30)
+settingsBtn.Position = UDim2.new(0, 10, 0, 115)
+settingsBtn.Text = "⚙️ SETTINGS"
+settingsBtn.BackgroundColor3 = Color3.fromRGB(80, 80, 220)
+settingsBtn.BackgroundTransparency = 0
+settingsBtn:SetAttribute("OriginalTransparency", 0)
+settingsBtn.TextColor3 = Color3.new(1, 1, 1)
+settingsBtn.Font = Enum.Font.GothamBold
+settingsBtn.TextSize = 13
+settingsBtn.BorderSizePixel = 0
+Instance.new("UICorner", settingsBtn).CornerRadius = UDim.new(0, 6)
+makeDraggable(settingsBtn, true)
+table.insert(uiElements, settingsBtn)
+
+-- ===================================
+-- SETTINGS PANEL (EXPANDED)
+-- ===================================
+
+local settingsPanel = Instance.new("Frame", sg)
+settingsPanel.Name = "SettingsPanel"
+settingsPanel.Size = UDim2.new(0, 280, 0, 290) -- Increased Height
+settingsPanel.Position = UDim2.new(0.5, -140, 0.5, -145)
+settingsPanel.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+settingsPanel.BackgroundTransparency = 0
+settingsPanel.Visible = false
+settingsPanel.ZIndex = 100
+settingsPanel.BorderSizePixel = 0
+Instance.new("UICorner", settingsPanel).CornerRadius = UDim.new(0, 12)
+
+local settingsHeader = Instance.new("Frame", settingsPanel)
+settingsHeader.Size = UDim2.new(1, 0, 0, 40)
+settingsHeader.BackgroundColor3 = Color3.fromRGB(55, 55, 55)
+settingsHeader.BorderSizePixel = 0
+settingsHeader.ZIndex = 100
+Instance.new("UICorner", settingsHeader).CornerRadius = UDim.new(0, 12)
+
+local settingsTitle = Instance.new("TextLabel", settingsHeader)
+settingsTitle.Size = UDim2.new(1, -45, 1, 0)
+settingsTitle.Position = UDim2.new(0, 15, 0, 0)
+settingsTitle.Text = "⚙️ Settings"
+settingsTitle.TextColor3 = Color3.new(1, 1, 1)
+settingsTitle.BackgroundTransparency = 1
+settingsTitle.Font = Enum.Font.GothamBold
+settingsTitle.TextSize = 18
+settingsTitle.TextXAlignment = Enum.TextXAlignment.Left
+settingsTitle.ZIndex = 100
+
+local closeSettings = Instance.new("TextButton", settingsHeader)
+closeSettings.Size = UDim2.new(0, 32, 0, 32)
+closeSettings.Position = UDim2.new(1, -37, 0, 4)
+closeSettings.Text = "✖"
+closeSettings.TextColor3 = Color3.new(1, 1, 1)
+closeSettings.BackgroundColor3 = Color3.fromRGB(220, 60, 60)
+closeSettings.Font = Enum.Font.GothamBold
+closeSettings.TextSize = 18
+closeSettings.BorderSizePixel = 0
+closeSettings.ZIndex = 100
+Instance.new("UICorner", closeSettings).CornerRadius = UDim.new(0, 8)
+
+-- 1. LOOP SECTION
+local loopLabel = Instance.new("TextLabel", settingsPanel)
+loopLabel.Size = UDim2.new(1, -30, 0, 25)
+loopLabel.Position = UDim2.new(0, 15, 0, 50)
+loopLabel.Text = string.format("Loop Macro: %dx", loopCount)
+loopLabel.TextColor3 = Color3.new(1, 1, 1)
+loopLabel.BackgroundTransparency = 1
+loopLabel.Font = Enum.Font.GothamBold
+loopLabel.TextSize = 15
+loopLabel.TextXAlignment = Enum.TextXAlignment.Left
+loopLabel.ZIndex = 100
+
+local loopButtonsFrame = Instance.new("Frame", settingsPanel)
+loopButtonsFrame.Size = UDim2.new(0.9, 0, 0, 35)
+loopButtonsFrame.Position = UDim2.new(0.05, 0, 0, 75)
+loopButtonsFrame.BackgroundTransparency = 1
+loopButtonsFrame.ZIndex = 100
+
+local decreaseBtn = Instance.new("TextButton", loopButtonsFrame)
+decreaseBtn.Size = UDim2.new(0, 40, 1, 0)
+decreaseBtn.Position = UDim2.new(0, 0, 0, 0)
+decreaseBtn.Text = "−"
+decreaseBtn.TextColor3 = Color3.new(1, 1, 1)
+decreaseBtn.BackgroundColor3 = Color3.fromRGB(180, 60, 60)
+decreaseBtn.Font = Enum.Font.GothamBold
+decreaseBtn.TextSize = 24
+decreaseBtn.BorderSizePixel = 0
+decreaseBtn.ZIndex = 100
+Instance.new("UICorner", decreaseBtn).CornerRadius = UDim.new(0, 8)
+
+local loopDisplay = Instance.new("TextLabel", loopButtonsFrame)
+loopDisplay.Size = UDim2.new(1, -90, 1, 0)
+loopDisplay.Position = UDim2.new(0, 45, 0, 0)
+loopDisplay.Text = tostring(loopCount)
+loopDisplay.TextColor3 = Color3.new(1, 1, 1)
+loopDisplay.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+loopDisplay.Font = Enum.Font.GothamBold
+loopDisplay.TextSize = 20
+loopDisplay.BorderSizePixel = 0
+loopDisplay.ZIndex = 100
+Instance.new("UICorner", loopDisplay).CornerRadius = UDim.new(0, 8)
+
+local increaseBtn = Instance.new("TextButton", loopButtonsFrame)
+increaseBtn.Size = UDim2.new(0, 40, 1, 0)
+increaseBtn.Position = UDim2.new(1, -40, 0, 0)
+increaseBtn.Text = "+"
+increaseBtn.TextColor3 = Color3.new(1, 1, 1)
+increaseBtn.BackgroundColor3 = Color3.fromRGB(60, 180, 60)
+increaseBtn.Font = Enum.Font.GothamBold
+increaseBtn.TextSize = 24
+increaseBtn.BorderSizePixel = 0
+increaseBtn.ZIndex = 100
+Instance.new("UICorner", increaseBtn).CornerRadius = UDim.new(0, 8)
+
+-- 2. POINTS MANAGER SECTION (NEW)
+local pointLabel = Instance.new("TextLabel", settingsPanel)
+pointLabel.Size = UDim2.new(1, -30, 0, 25)
+pointLabel.Position = UDim2.new(0, 15, 0, 120)
+pointLabel.Text = string.format("Active Points: %d", #points)
+pointLabel.TextColor3 = Color3.new(1, 1, 1)
+pointLabel.BackgroundTransparency = 1
+pointLabel.Font = Enum.Font.GothamBold
+pointLabel.TextSize = 15
+pointLabel.TextXAlignment = Enum.TextXAlignment.Left
+pointLabel.ZIndex = 100
+
+local pointButtonsFrame = Instance.new("Frame", settingsPanel)
+pointButtonsFrame.Size = UDim2.new(0.9, 0, 0, 35)
+pointButtonsFrame.Position = UDim2.new(0.05, 0, 0, 145)
+pointButtonsFrame.BackgroundTransparency = 1
+pointButtonsFrame.ZIndex = 100
+
+local delPointBtn = Instance.new("TextButton", pointButtonsFrame)
+delPointBtn.Size = UDim2.new(0.48, 0, 1, 0)
+delPointBtn.Position = UDim2.new(0, 0, 0, 0)
+delPointBtn.Text = "❌ Del Point"
+delPointBtn.TextColor3 = Color3.new(1, 1, 1)
+delPointBtn.BackgroundColor3 = Color3.fromRGB(180, 60, 60)
+delPointBtn.Font = Enum.Font.GothamBold
+delPointBtn.TextSize = 14
+delPointBtn.BorderSizePixel = 0
+delPointBtn.ZIndex = 100
+Instance.new("UICorner", delPointBtn).CornerRadius = UDim.new(0, 8)
+
+local addPointBtn = Instance.new("TextButton", pointButtonsFrame)
+addPointBtn.Size = UDim2.new(0.48, 0, 1, 0)
+addPointBtn.Position = UDim2.new(0.52, 0, 0, 0)
+addPointBtn.Text = "➕ Add Point"
+addPointBtn.TextColor3 = Color3.new(1, 1, 1)
+addPointBtn.BackgroundColor3 = Color3.fromRGB(60, 120, 180)
+addPointBtn.Font = Enum.Font.GothamBold
+addPointBtn.TextSize = 14
+addPointBtn.BorderSizePixel = 0
+addPointBtn.ZIndex = 100
+Instance.new("UICorner", addPointBtn).CornerRadius = UDim.new(0, 8)
+
+-- 3. OPACITY SECTION
+local opacityLabel = Instance.new("TextLabel", settingsPanel)
+opacityLabel.Size = UDim2.new(1, -30, 0, 25)
+opacityLabel.Position = UDim2.new(0, 15, 0, 190)
+opacityLabel.Text = string.format("Opacity: %d%%", currentOpacity)
+opacityLabel.TextColor3 = Color3.new(1, 1, 1)
+opacityLabel.BackgroundTransparency = 1
+opacityLabel.Font = Enum.Font.GothamBold
+opacityLabel.TextSize = 15
+opacityLabel.TextXAlignment = Enum.TextXAlignment.Left
+opacityLabel.ZIndex = 100
+
+local sliderBg = Instance.new("Frame", settingsPanel)
+sliderBg.Size = UDim2.new(0.88, 0, 0, 12)
+sliderBg.Position = UDim2.new(0.06, 0, 0, 220)
+sliderBg.BackgroundColor3 = Color3.fromRGB(90, 90, 90)
+sliderBg.BorderSizePixel = 0
+sliderBg.ZIndex = 100
+Instance.new("UICorner", sliderBg).CornerRadius = UDim.new(1, 0)
+
+local sliderFill = Instance.new("Frame", sliderBg)
+sliderFill.Size = UDim2.new(1, 0, 1, 0)
+sliderFill.BackgroundColor3 = Color3.fromRGB(0, 210, 255)
+sliderFill.BorderSizePixel = 0
+sliderFill.ZIndex = 100
+Instance.new("UICorner", sliderFill).CornerRadius = UDim.new(1, 0)
+
+local sliderKnob = Instance.new("Frame", settingsPanel)
+sliderKnob.Size = UDim2.new(0, 24, 0, 24)
+sliderKnob.Position = UDim2.new(0.94, -12, 0, 214)
+sliderKnob.BackgroundColor3 = Color3.new(1, 1, 1)
+sliderKnob.BorderSizePixel = 0
+sliderKnob.ZIndex = 101
+Instance.new("UICorner", sliderKnob).CornerRadius = UDim.new(1, 0)
+
+local resetBtn = Instance.new("TextButton", settingsPanel)
+resetBtn.Size = UDim2.new(0.45, 0, 0, 35)
+resetBtn.Position = UDim2.new(0.275, 0, 0, 245)
+resetBtn.Text = "Reset (100%)"
+resetBtn.TextColor3 = Color3.new(1, 1, 1)
+resetBtn.BackgroundColor3 = Color3.fromRGB(110, 110, 110)
+resetBtn.Font = Enum.Font.GothamBold
+resetBtn.TextSize = 14
+resetBtn.BorderSizePixel = 0
+resetBtn.ZIndex = 100
+Instance.new("UICorner", resetBtn).CornerRadius = UDim.new(0, 8)
+
+-- ===================================
+-- BUTTON FUNCTIONALITY
+-- ===================================
+
+dragToggle.MouseButton1Click:Connect(function()
+    dragEnabled = not dragEnabled
+    dragToggle.Text = dragEnabled and "🖱️ DRAG ON" or "🚫 DRAG OFF"
+    dragToggle.BackgroundColor3 = dragEnabled 
+        and Color3.fromRGB(0, 190, 110) 
+        or Color3.fromRGB(190, 60, 60)
+end)
+
+lockBtn.MouseButton1Click:Connect(function()
+    isLocked = not isLocked
+    lockBtn.Text = isLocked and "🔒 LOCKED" or "🔓 UNLOCK"
+    lockBtn.BackgroundColor3 = isLocked 
+        and Color3.fromRGB(220, 60, 60) 
+        or Color3.fromRGB(60, 60, 60)
+end)
+
+hideBtn.MouseButton1Click:Connect(function()
+    if #points > 0 then
+        local isVisible = not points[1].Visible
+        for _, point in pairs(points) do
+            point.Visible = isVisible
+        end
+        hideBtn.Text = isVisible and "👁️ SHOW" or "🙈 HIDE"
+    end
+end)
+
+settingsBtn.MouseButton1Click:Connect(function()
+    settingsOpen = not settingsOpen
+    settingsPanel.Visible = settingsOpen
+end)
+
+closeSettings.MouseButton1Click:Connect(function()
+    settingsOpen = false
+    settingsPanel.Visible = false
+end)
+
+-- Loop Control Buttons
+decreaseBtn.MouseButton1Click:Connect(function()
+    loopCount = math.max(0, loopCount - 1)
+    loopDisplay.Text = tostring(loopCount)
+    loopLabel.Text = string.format("Loop Macro: %dx", loopCount)
+end)
+
+increaseBtn.MouseButton1Click:Connect(function()
+    loopCount = math.min(8, loopCount + 1)
+    loopDisplay.Text = tostring(loopCount)
+    loopLabel.Text = string.format("Loop Macro: %dx", loopCount)
+end)
+
+-- Point Manager Buttons
+addPointBtn.MouseButton1Click:Connect(function()
+    if #points >= 10 then return end -- Limit max points
+    local newId = #points + 1
+    createMacroPoint(newId, getIdColor(newId), UDim2.new(0.5, -25, 0.5, 0))
+    pointLabel.Text = string.format("Active Points: %d", #points)
+    updateOpacity(currentOpacity) -- Apply current opacity to new point
+end)
+
+delPointBtn.MouseButton1Click:Connect(function()
+    if #points <= 1 then return end -- Keep at least 1
+    local lastPoint = table.remove(points)
+    
+    -- Remove from uiElements list to prevent errors
+    for i, v in ipairs(uiElements) do
+        if v == lastPoint or v.Parent == lastPoint then
+            table.remove(uiElements, i)
+        end
+    end
+    
+    lastPoint:Destroy()
+    pointLabel.Text = string.format("Active Points: %d", #points)
+end)
+
+-- Opacity
+resetBtn.MouseButton1Click:Connect(function()
+    sliderKnob.Position = UDim2.new(0.94, -12, 0, 214)
+    sliderFill.Size = UDim2.new(1, 0, 1, 0)
+    updateOpacity(100)
+    opacityLabel.Text = "Opacity: 100%"
+end)
+
+-- Slider (Mobile Touch)
+local draggingSlider = false
+sliderKnob.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch then
+        draggingSlider = true
+    end
+end)
+
+UIS.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch then
+        draggingSlider = false
+    end
+end)
+
+UIS.InputChanged:Connect(function(input)
+    if draggingSlider and input.UserInputType == Enum.UserInputType.Touch then
+        local touchPos = input.Position.X
+        local sliderPos = sliderBg.AbsolutePosition.X
+        local sliderSize = sliderBg.AbsoluteSize.X
+        local relativePos = math.clamp((touchPos - sliderPos) / sliderSize, 0, 1)
+        
+        sliderKnob.Position = UDim2.new(relativePos + 0.06, -12, 0, 214)
+        sliderFill.Size = UDim2.new(relativePos, 0, 1, 0)
+        
+        local newOpacity = math.floor(relativePos * 100)
+        updateOpacity(newOpacity)
+        opacityLabel.Text = string.format("Opacity: %d%%", newOpacity)
+    end
+end)
+
+-- ===================================
+-- NO CURSOR - TOUCH ONLY MACRO
+-- ===================================
+
+-- ฟังก์ชันคลิกแบบ Touch Only (ไม่มี Mouse Event)
+local function performTouchClick(point, touchId)
+    local targetBtn, x, y = getTargetButton(point)
+    
+    -- Method 1: firesignal (ถ้ามี)
+    if targetBtn then
+        pcall(function()
+            if firesignal then
+                -- ลองทุก event ที่เกี่ยวข้อง
+                for _, event in pairs({"MouseButton1Click", "MouseButton1Down", "MouseButton1Up", "Activated", "TouchTap"}) do
+                    if targetBtn[event] then
+                        pcall(function()
+                            firesignal(targetBtn[event])
+                        end)
+                    end
+                end
+            end
+        end)
+    end
+    
+    -- Method 2: SendTouchEvent ONLY (ไม่ใช้ Mouse Event)
+    pcall(function()
+        VIM:SendTouchEvent(touchId, Enum.UserInputState.Begin, Vector2.new(x, y))
+        task.wait(0.05)
+        VIM:SendTouchEvent(touchId, Enum.UserInputState.End, Vector2.new(x, y))
+    end)
+end
+
+-- MACRO Button Handler (ไม่มี Debug Output)
+macroBtn.MouseButton1Click:Connect(function()
+    task.spawn(function()
+        -- เปลี่ยนสีชั่วคราว
+        macroBtn.BackgroundColor3 = Color3.fromRGB(255, 150, 0)
+        macroBtn.Text = "..."
+        
+        -- ถ้า loop = 0, คลิกแค่ 1 ครั้ง
+        local totalLoops = loopCount == 0 and 1 or loopCount
+        
+        -- ทำ loop ตามที่กำหนด
+        for loop = 1, totalLoops do
+            -- คลิกทุกจุดที่ visible
+            for i, point in ipairs(points) do
+                if point.Visible then
+                    performTouchClick(point, i)
+                end
+            end
+            
+            -- หน่วงเวลาระหว่างลูป
+            if loop < totalLoops then
+                task.wait(0.15)
+            end
+        end
+        
+        -- กลับสีเดิม
+        task.wait(0.1)
+        macroBtn.BackgroundColor3 = Color3.fromRGB(0, 255, 130)
+        macroBtn.Text = "MACRO"
+    end)
+end)
+
+-- ===================================
+-- CLEANUP
+-- ===================================
+
+sg.Destroying:Connect(function()
+    -- Cleanup
+end)
+
+-- Status Message
+warn("═══════════════════════════════════")
+warn("✅ EVADE MACRO - DYNAMIC POINTS")
+warn("═══════════════════════════════════")
+warn("⚙️ Buka Settings untuk tambah Point")
+warn("➕ Tekan 'Add Point' untuk P4, P5...")
+warn("📱 Mobile only - No mouse cursor")
+warn("═══════════════════════════════════")
